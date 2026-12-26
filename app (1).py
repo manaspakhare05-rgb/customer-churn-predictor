@@ -1,19 +1,60 @@
 import streamlit as st
 import pandas as pd
-import joblib
+import numpy as np
+from sklearn.model_selection import train_test_split
+from sklearn.ensemble import RandomForestClassifier
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="Customer Churn Predictor", page_icon="🔮", layout="wide")
 
-# Load trained model & expected columns
-model = joblib.load("churn_model.joblib")
-model_columns = joblib.load("model_columns.joblib")
+@st.cache_resource
+def load_and_train_model():
+    np.random.seed(42)
+    n = 2500
+
+    tenure = np.random.randint(1, 73, n)
+    monthly_charges = np.round(np.random.uniform(25, 120, n), 2)
+    contract = np.random.choice(["Month-to-month", "One year", "Two year"], n, p=[0.55, 0.25, 0.20])
+    internet = np.random.choice(["Fiber optic", "DSL", "No internet"], n, p=[0.45, 0.35, 0.20])
+    tech_support = np.random.choice(["Yes", "No"], n, p=[0.35, 0.65])
+    payment = np.random.choice(["Electronic check", "Mailed check", "Bank transfer", "Credit card"], n)
+
+    churn_prob = (
+        0.12
+        + (contract == "Month-to-month") * 0.28
+        + (internet == "Fiber optic") * 0.14
+        + (tech_support == "No") * 0.12
+        + (payment == "Electronic check") * 0.10
+        + (monthly_charges > 80) * 0.12
+        - (tenure / 72) * 0.32
+    )
+    churn_prob = np.clip(churn_prob, 0.05, 0.92)
+    churn = np.random.binomial(1, churn_prob)
+
+    df = pd.DataFrame({
+        "Tenure": tenure,
+        "MonthlyCharges": monthly_charges,
+        "Contract": contract,
+        "InternetService": internet,
+        "TechSupport": tech_support,
+        "PaymentMethod": payment,
+        "Churn": churn
+    })
+
+    X = pd.get_dummies(df.drop("Churn", axis=1), drop_first=False)
+    y = df["Churn"]
+
+    X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+    model = RandomForestClassifier(n_estimators=150, max_depth=8, random_state=42)
+    model.fit(X_train, y_train)
+    return model, list(X.columns)
+
+model, model_columns = load_and_train_model()
 
 st.title("🔮 Customer Churn Prediction App")
 st.markdown("Enter customer details below to predict churn probability using a **Random Forest ML model**.")
 st.divider()
 
-# Input form in two clean columns
 c1, c2 = st.columns(2)
 
 with c1:
@@ -26,7 +67,6 @@ with c2:
     tech_support = st.selectbox("Tech Support", ["No", "Yes"])
     payment = st.selectbox("Payment Method", ["Electronic check", "Mailed check", "Bank transfer", "Credit card"])
 
-# Build input dataframe matching training columns
 input_dict = {
     "Tenure": tenure,
     "MonthlyCharges": monthly_charges,
@@ -38,7 +78,6 @@ input_dict = {
 input_df = pd.DataFrame([input_dict])
 input_encoded = pd.get_dummies(input_df).reindex(columns=model_columns, fill_value=0)
 
-# Predict probability
 prob = model.predict_proba(input_encoded)[0][1]
 churn_pct = round(prob * 100, 1)
 
